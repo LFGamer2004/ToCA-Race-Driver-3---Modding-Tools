@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JPK Editor — ToCA Race Driver 3 (carcam.ini)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--fg:#1d1d1b;--mut:#6b6b66;--line:#dcdcd6;--acc:#c2410c;--acc2:#fff3ec;--ok:#15803d;--chg:#fff7d6}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#1f1f1d;--fg:#ecece8;--mut:#9a9a93;--line:#34342f;--acc:#fb923c;--acc2:#2c2118;--ok:#4ade80;--chg:#3a3310}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card);flex-wrap:wrap}
+header h1{font-size:15px;margin:0;margin-right:auto}header h1 small{font-weight:400;color:var(--mut);margin-left:8px}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:5px 11px;border-radius:6px;cursor:pointer}
+button:hover{border-color:var(--acc)}button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+#status{padding:6px 16px;font-size:13px;color:var(--mut);border-bottom:1px solid var(--line)}#status.err{color:#dc2626;background:#dc262615}#status.ok{color:var(--ok)}
+main{display:grid;grid-template-columns:230px 1fr;min-height:calc(100vh - 100px)}
+aside{border-right:1px solid var(--line);background:var(--card);overflow:auto;max-height:calc(100vh - 100px)}
+aside .f{padding:7px 14px;cursor:pointer;display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
+aside .f:hover{background:var(--acc2)}aside .f.sel{background:var(--acc2);border-left:3px solid var(--acc);padding-left:11px}
+aside .f small{color:var(--mut)}aside .f .dot{color:var(--acc);font-weight:700}
+section.pane{padding:16px;overflow:auto}
+.tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+.tab{padding:7px 14px;cursor:pointer;border-bottom:2px solid transparent;color:var(--mut)}.tab.on{color:var(--fg);border-color:var(--acc);font-weight:600}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.cam{display:grid;grid-template-columns:170px 1fr;gap:14px}
+.secs{border:1px solid var(--line);border-radius:8px;background:var(--card);max-height:70vh;overflow:auto}
+.secs input{width:100%;border:0;border-bottom:1px solid var(--line);padding:7px 10px;background:transparent;color:var(--fg);font:inherit}
+.secs .s{padding:4px 12px;cursor:pointer;font-family:ui-monospace,Consolas,monospace}.secs .s:hover{background:var(--acc2)}.secs .s.sel{background:var(--acc);color:#fff}
+.grp{border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:12px}
+.grp h3{margin:0;padding:8px 12px;font-size:13px;border-bottom:1px solid var(--line);background:var(--acc2)}
+.kv{display:grid;grid-template-columns:150px 120px 1fr;gap:8px;align-items:center;padding:5px 12px;border-bottom:1px solid var(--line)}.kv:last-child{border:0}
+.kv code{font-family:ui-monospace,Consolas,monospace}.kv .d{color:var(--mut);font-size:12px}
+.kv input{width:110px;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--fg);font:13px ui-monospace,Consolas,monospace}
+.kv.chg input{background:var(--chg);border-color:var(--acc)}
+.kv .miss{color:var(--mut);font-style:italic}
+textarea{width:100%;height:60vh;font:12.5px/1.4 ui-monospace,Consolas,monospace;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;max-width:760px}
+pre{margin:6px 0;font:12px ui-monospace,Consolas,monospace;overflow:auto}
+.hint{color:var(--mut);font-size:12.5px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:50px 20px;text-align:center;color:var(--mut);margin:30px auto;max-width:640px}
+#drop.over{border-color:var(--acc);background:var(--acc2)}
+@media(max-width:760px){main{grid-template-columns:1fr}aside{max-height:200px}.cam{grid-template-columns:1fr}.kv{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>JPK Editor <small>ToCA Race Driver 3 · carcam.ini</small></h1>
+  <button id="bOpen">Abrir .jpk / .ini…</button>
+  <button id="bSave" class="pri" disabled>Salvar</button>
+  <input type="file" id="fOpen" hidden>
+  <input type="file" id="fRep" hidden>
+</header>
+<div id="status">Abra o <b>globfil1.jpk</b> (ou outro .jpk do jogo).</div>
+<main id="main" style="display:none"><aside id="files"></aside><section class="pane" id="pane"></section></main>
+<div id="drop">Arraste aqui o <b>globfil1.jpk</b><br><span class="hint">Tudo roda no seu navegador; nada é enviado para lugar nenhum.</span></div>
+
+<script>
+// ===== JPAK core (ToCA Race Driver 3) =====
+const JPK = (() => {
+  const N = 4096, R0 = 4078, MINM = 3, MAXM = 18, ALIGN = 0x40;
+  const u32 = (b, o) => (b[o] | (b[o+1] << 8) | (b[o+2] << 16) | (b[o+3] << 24)) >>> 0;
+  const w32 = (b, o, v) => { b[o] = v & 255; b[o+1] = (v >>> 8) & 255; b[o+2] = (v >>> 16) & 255; b[o+3] = (v >>> 24) & 255; };
+  const cstr = (b, o) => { let e = o; while (e < b.length && b[e] !== 0) e++; let s = ''; for (let i = o; i < e; i++) s += String.fromCharCode(b[i]); return s; };
+
+  function lzssDecode(src, outSize) {
+    const buf = new Uint8Array(N).fill(0x20), out = new Uint8Array(outSize);
+    let r = R0, i = 0, o = 0, flags = 0;
+    while (o < outSize && i < src.length) {
+      flags >>= 1;
+      if (!(flags & 0x100)) { flags = src[i++] | 0xff00; if (i > src.length) break; }
+      if (flags & 1) {
+        if (i >= src.length) break;
+        const c = src[i++]; out[o++] = c; buf[r] = c; r = (r + 1) & (N - 1);
+      } else {
+        if (i + 1 >= src.length) break;
+        const a = src[i++], b = src[i++];
+        const pos = a | ((b & 0xf0) << 4), len = (b & 0x0f) + MINM;
+        for (let k = 0; k < len && o < outSize; k++) { const c = buf[(pos + k) & (N - 1)]; out[o++] = c; buf[r] = c; r = (r + 1) & (N - 1); }
+      }
+    }
+    if (o !== outSize) throw new Error('LZSS: descompressão incompleta (' + o + ' de ' + outSize + ')');
+    return out;
+  }
+
+  // Compressor LZSS compatível com o decoder acima.
+  // Só referencia bytes REAIS já escritos (nunca o preenchimento inicial 0x20) e não usa cópias sobrepostas.
+  function lzssEncode(data) {
+    const n = data.length, out = [];
+    const head = new Map(); // hash de 3 bytes -> lista de posições
+    const key = p => data[p] | (data[p+1] << 8) | (data[p+2] << 16);
+    let i = 0, flagPos = -1, bit = 8, flag = 0;
+    const startFlag = () => { flagPos = out.length; out.push(0); flag = 0; bit = 0; };
+    const endFlag = () => { out[flagPos] = flag; };
+    const add = p => { if (p + 2 < n) { const k = key(p); let l = head.get(k); if (!l) head.set(k, l = []); l.push(p); } };
+    let added = 0;
+    while (i < n) {
+      if (bit === 8) { if (flagPos >= 0) endFlag(); startFlag(); }
+      let bestLen = 0, bestPos = 0;
+      if (i + 2 < n) {
+        const l = head.get(key(i));
+        if (l) {
+          let tried = 0;
+          for (let j = l.length - 1; j >= 0 && tried < 256; j--, tried++) {
+            const p = l[j], dist = i - p;
+            if (dist >= N - 1) break;
+            const maxL = Math.min(MAXM, n - i, dist); // dist >= len -> sem sobreposição
+            let len = 0; while (len < maxL && data[p + len] === data[i + len]) len++;
+            if (len > bestLen) { bestLen = len; bestPos = p; if (len === MAXM) break; }
+          }
+        }
+      }
+      if (bestLen >= MINM) {
+        const ring = (R0 + bestPos) & (N - 1);
+        out.push(ring & 255, ((ring >> 4) & 0xf0) | (bestLen - MINM));
+        // bit = 0 (match)
+        bit++;
+        for (let k = 0; k < bestLen; k++) { while (added <= i + k) add(added++); }
+        i += bestLen;
+      } else {
+        flag |= (1 << bit); bit++; out.push(data[i]);
+        while (added <= i) add(added++);
+        i++;
+      }
+    }
+    if (flagPos >= 0) endFlag();
+    return Uint8Array.from(out);
+  }
+
+  function parse(bytes) {
+    if (bytes.length < 0x20 || cstr(bytes, 0).slice(0, 4) !== 'JPAK') throw new Error('Não é um arquivo JPAK (assinatura "JPAK" ausente).');
+    const count = u32(bytes, 8);
+    if (count > 100000 || 0x20 + count * 32 > bytes.length) throw new Error('Cabeçalho JPAK inválido (contagem de arquivos).');
+    const entries = [];
+    for (let k = 0; k < count; k++) {
+      const o = 0x20 + k * 32;
+      const e = { index: k, nameOff: u32(bytes, o), cSize: u32(bytes, o+4), off: u32(bytes, o+8), dSize: u32(bytes, o+12),
+        stampA: u32(bytes, o+16), stampB: u32(bytes, o+20), compressed: u32(bytes, o+24), unk: u32(bytes, o+28) };
+      e.name = cstr(bytes, e.nameOff);
+      if (e.off + e.cSize > bytes.length) throw new Error('Entrada fora do arquivo: ' + e.name);
+      entries.push(e);
+    }
+    return { bytes, count, entries, developer: cstr(bytes, u32(bytes, 0x14)) };
+  }
+
+  function extract(arc, idx) {
+    const e = arc.entries[idx], raw = arc.bytes.subarray(e.off, e.off + e.cSize);
+    return e.compressed ? lzssDecode(raw, e.dSize) : raw.slice();
+  }
+
+  // replacements: Map(idx -> Uint8Array com o conteúdo DESCOMPRIMIDO novo)
+  function rebuild(arc, replacements) {
+    const { bytes, entries, count } = arc;
+    const tableEnd = 0x20 + count * 32;
+    const firstOff = Math.min(...entries.map(e => e.off));
+    const order = entries.slice().sort((a, b) => a.off - b.off);
+    const blobs = new Map(); let total = firstOff;
+    for (const e of order) {
+      let blob, dSize = e.dSize, cSize = e.cSize;
+      if (replacements.has(e.index)) {
+        const nd = replacements.get(e.index);
+        dSize = nd.length;
+        blob = e.compressed ? lzssEncode(nd) : nd; cSize = blob.length;
+      } else blob = bytes.subarray(e.off, e.off + e.cSize);
+      blobs.set(e.index, { blob, dSize, cSize, off: total });
+      total += cSize; total = Math.ceil(total / ALIGN) * ALIGN;
+    }
+    const out = new Uint8Array(total);
+    out.set(bytes.subarray(0, firstOff)); // cabeçalho + tabela + nomes, intactos
+    for (const e of entries) {
+      const b = blobs.get(e.index), o = 0x20 + e.index * 32;
+      w32(out, o+4, b.cSize); w32(out, o+8, b.off); w32(out, o+12, b.dSize);
+      out.set(b.blob, b.off);
+    }
+    // validação: reabre o resultado e confere cada arquivo trocado
+    const chk = parse(out);
+    for (const [idx, nd] of replacements) {
+      const back = extract(chk, idx);
+      if (back.length !== nd.length || back.some((v, k) => v !== nd[k])) throw new Error('Falha na verificação de "' + entries[idx].name + '" — arquivo NÃO gerado.');
+    }
+    return out;
+  }
+  return { parse, extract, rebuild, lzssEncode, lzssDecode };
+})();
+
+// ===== carcam.ini =====
+const CarCam = (() => {
+  const KV = /^(\s*)([A-Za-z0-9_]+)(\s*=\s*)(-?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?)(.*)$/;
+  const toStr = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode.apply(null, u8.subarray(i, i + 8192)); return s; };
+  const toBytes = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255; return b; };
+  function parse(text) {
+    const lines = text.split('\r\n'), doc = { pre: [], sections: [] };
+    let cur = null;
+    for (const ln of lines) {
+      const m = /^\[(.*)\]\s*$/.exec(ln);
+      if (m) { cur = { name: m[1], items: [] }; doc.sections.push(cur); continue; }
+      const item = { raw: ln };
+      const k = KV.exec(ln);
+      if (k) { item.kv = true; item.pre = k[1]; item.key = k[2]; item.eq = k[3]; item.val = k[4]; item.post = k[5]; item.orig = k[4]; }
+      (cur ? cur.items : doc.pre).push(item);
+    }
+    return doc;
+  }
+  function serialize(doc) {
+    const out = doc.pre.map(it => it.raw);
+    for (const s of doc.sections) {
+      out.push('[' + s.name + ']');
+      for (const it of s.items) out.push(it.kv ? it.pre + it.key + it.eq + it.val + it.post : it.raw);
+    }
+    return out.join('\r\n');
+  }
+  return { parse, serialize, toStr, toBytes };
+})();
+
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const S = { mode:null, arc:null, fname:'', files:[], edited:new Map(), cache:new Map(), sel:0, tab:'cam', camIdx:-1, doc:null, secSel:0, filter:'' };
+
+const GROUPS = [
+ ['Capô (bonnet)',            ['bon_y','bon_z','bon_pitch']],
+ ['Capô — variante VSS',      ['bon_y_VSS','bon_z_VSS','bon_pitch_VSS']],
+ ['Capô — olhando para trás (r_)', ['r_bon_y','r_bon_z','r_bon_pitch','r_bon_y_VSS','r_bon_z_VSS','r_bon_pitch_VSS']],
+ ['Para-choque (bumper)',     ['bum_y','bum_z','bum_pitch']],
+ ['Para-choque — olhando para trás (r_)', ['r_bum_y','r_bum_z','r_bum_pitch']],
+ ['Chase (câmera externa)',   ['chase_y','chase_z','chase_y_offset']],
+ ['Chase — olhando para trás (r_)', ['r_chase_y','r_chase_z']]
+];
+const DOC = {
+ bon_y:'altura no capô', bon_z:'frente/trás no capô', bon_pitch:'inclinação (pitch)',
+ bum_y:'altura no para-choque', bum_z:'frente/trás', bum_pitch:'inclinação (pitch)',
+ chase_y:'distância atrás do carro (mais negativo = mais longe)', chase_z:'altura da câmera', chase_y_offset:'offset de posição'
+};
+const docFor = k => DOC[k.replace(/^r_/,'').replace(/_VSS$/,'')] || '';
+
+function status(msg, cls){ const s=$('status'); s.textContent=msg; s.className=cls||''; }
+function ext(n){ const m=/\.([^.]+)$/.exec(n); return m?m[1].toLowerCase():''; }
+function fmtSize(n){ return n<1024? n+' B' : (n/1024).toFixed(1)+' KB'; }
+function dl(bytes, name){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000); }
+function original(i){ if(S.cache.has(i)) return S.cache.get(i); const b = S.mode==='jpk' ? JPK.extract(S.arc,i) : S.files[i].data; S.cache.set(i,b); return b; }
+function current(i){ return S.edited.has(i) ? S.edited.get(i) : original(i); }
+function looksText(b){ for(let i=0;i<Math.min(b.length,1024);i++){ if(b[i]===0) return false; } return true; }
+function corrupted(b){ for(let i=0;i+2<b.length;i++) if(b[i]===0xEF&&b[i+1]===0xBF&&b[i+2]===0xBD) return true; return false; }
+
+/* ---------- abrir ---------- */
+async function openFile(f){
+  try{
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    S.edited.clear(); S.cache.clear(); S.sel=0; S.fname=f.name;
+    if(String.fromCharCode(bytes[0],bytes[1],bytes[2],bytes[3])==='JPAK'){
+      S.mode='jpk'; S.arc=JPK.parse(bytes);
+      S.files=S.arc.entries.map(e=>({name:e.name, size:e.dSize, csize:e.cSize}));
+      status(S.arc.count+' arquivos em '+f.name+' (autor: '+S.arc.developer+')','ok');
+    } else {
+      if(corrupted(bytes)){ status('Este arquivo está corrompido: foi salvo como texto UTF-8 (aparecem bytes EF BF BD) e os dados binários foram perdidos. Abra o .jpk original, ou extraia o ini de novo com o QuickBMS.','err'); return; }
+      if(!looksText(bytes)){ status('Arquivo não reconhecido: não é JPAK nem texto. Se for um .ini ainda comprimido (LZSS), abra o .jpk que o contém.','err'); return; }
+      S.mode='ini'; S.arc=null; S.files=[{name:f.name,size:bytes.length,data:bytes}];
+      status('Modo texto: editando '+f.name+' (arquivo solto, já descomprimido).','ok');
+    }
+    S.camIdx=S.files.findIndex(x=>x.name.toLowerCase()==='carcam.ini' || (S.mode==='ini' && /^\s*\[[^\]]+\]/m.test(CarCam.toStr(bytes.subarray(0,2000))) && /bon_[yz]=/.test(CarCam.toStr(bytes.subarray(0,4000)))));
+    S.tab = S.camIdx>=0 ? 'cam' : 'txt'; if(S.camIdx>=0){ S.sel=S.camIdx; loadCam(); }
+    $('drop').style.display='none'; $('main').style.display='grid'; $('bSave').disabled=false;
+    render();
+  }catch(e){ status('Erro: '+e.message,'err'); console.error(e); }
+}
+$('bOpen').onclick=()=>$('fOpen').click();
+$('fOpen').onchange=e=>{ if(e.target.files[0]) openFile(e.target.files[0]); e.target.value=''; };
+const drop=$('drop'); ['dragover','dragenter'].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(t=>document.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over');}));
+document.addEventListener('drop',e=>{ if(e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]); });
+
+/* ---------- carcam ---------- */
+function loadCam(){ S.doc = CarCam.parse(CarCam.toStr(current(S.camIdx))); if(S.secSel>=S.doc.sections.length) S.secSel=0; }
+function commitCam(){ S.edited.set(S.camIdx, CarCam.toBytes(CarCam.serialize(S.doc))); markDirty(); }
+function markDirty(){ renderFiles(); }
+function fieldVal(it){ return it.val; }
+
+function renderCam(p){
+  const doc=S.doc, wrap=document.createElement('div'); wrap.className='cam';
+  const secs=document.createElement('div'); secs.className='secs';
+  const q=document.createElement('input'); q.placeholder='Buscar carro (ex: A4D)'; q.value=S.filter; secs.appendChild(q);
+  const list=document.createElement('div'); secs.appendChild(list);
+  const fill=()=>{ list.innerHTML=''; const f=S.filter.toUpperCase();
+    doc.sections.forEach((s,i)=>{ if(f && !s.name.toUpperCase().includes(f)) return;
+      const d=document.createElement('div'); d.className='s'+(i===S.secSel?' sel':'');
+      const ch=s.items.some(it=>it.kv&&it.val!==it.orig)||s.isNew; d.textContent=(ch?'● ':'')+s.name;
+      d.onclick=()=>{ S.secSel=i; render(); }; list.appendChild(d); }); };
+  q.oninput=()=>{ S.filter=q.value; fill(); }; fill();
+  const right=document.createElement('div');
+  const s=doc.sections[S.secSel];
+  if(!s){ right.textContent='Nenhuma seção.'; }
+  else{
+    const bar=document.createElement('div'); bar.className='row';
+    bar.innerHTML='<b style="font-size:16px">['+s.name+']</b>';
+    const bD=document.createElement('button'); bD.textContent='Duplicar seção…';
+    bD.onclick=()=>{ const n=(prompt('Código do novo carro (ex: ZZ1):','')||'').trim();
+      if(!n) return; if(!/^[A-Za-z0-9_]+$/.test(n)){ alert('Use só letras, números e _ (sem espaços/colchetes).'); return; }
+      if(doc.sections.some(x=>x.name.toLowerCase()===n.toLowerCase())){ alert('Já existe uma seção com esse nome.'); return; }
+      const copy={name:n,isNew:true,items:s.items.map(it=>Object.assign({},it))}; doc.sections.splice(S.secSel+1,0,copy); S.secSel++; commitCam(); render(); };
+    const bX=document.createElement('button'); bX.textContent='Excluir seção';
+    bX.onclick=()=>{ if(!confirm('Excluir ['+s.name+']? (o carro ficará sem câmera definida)')) return; doc.sections.splice(S.secSel,1); S.secSel=Math.max(0,S.secSel-1); commitCam(); render(); };
+    const bR=document.createElement('button'); bR.textContent='Reverter valores desta seção';
+    bR.onclick=()=>{ s.items.forEach(it=>{ if(it.kv) it.val=it.orig; }); commitCam(); render(); };
+    bar.append(bD,bR,bX); right.appendChild(bar);
+    const have=new Map(s.items.filter(i=>i.kv).map(i=>[i.key,i])), shown=new Set();
+    const mkGroup=(title,keys,allowMissing)=>{
+      const rows=keys.filter(k=>have.has(k)||allowMissing); if(!rows.length) return;
+      const g=document.createElement('div'); g.className='grp'; g.innerHTML='<h3>'+title+'</h3>';
+      rows.forEach(k=>{ shown.add(k);
+        const r=document.createElement('div'); r.className='kv'; const it=have.get(k);
+        r.innerHTML='<div><code>'+k+'</code></div>';
+        if(it){
+          const inp=document.createElement('input'); inp.type='number'; inp.step='0.001'; inp.value=it.val;
+          const info=document.createElement('div'); info.className='d';
+          const upd=()=>{ r.classList.toggle('chg', it.val!==it.orig); info.textContent=(it.val!==it.orig?'antes: '+it.orig+' · ':'')+docFor(k); };
+          inp.oninput=()=>{ const v=parseFloat(inp.value); if(isNaN(v)) return; const nv=(v===parseFloat(it.orig))?it.orig:v.toFixed(6); it.val=nv; upd(); commitCam(); fill(); };
+          upd(); r.append(inp,info);
+        } else {
+          const a=document.createElement('button'); a.textContent='+ adicionar'; a.onclick=()=>{
+            let at=s.items.length; while(at>0 && !s.items[at-1].kv && s.items[at-1].raw.trim()==='') at--;
+            s.items.splice(at,0,{raw:'',kv:true,pre:'',key:k,eq:'=',val:'0.000000',post:'',orig:'(novo)'}); commitCam(); render(); };
+          const m=document.createElement('div'); m.className='miss'; m.textContent='ausente nesta seção'; r.append(a,m);
+        }
+        g.appendChild(r); });
+      right.appendChild(g); };
+    GROUPS.forEach(([t,keys])=>mkGroup(t,keys,false));
+    const rest=[...have.keys()].filter(k=>!shown.has(k)); if(rest.length) mkGroup('Outras chaves',rest,false);
+    const miss=[].concat(...GROUPS.map(g=>g[1])).filter(k=>!have.has(k) && !/_VSS$/.test(k));
+    const miss2=[...new Set(miss)].filter(k=>!have.has(k)); if(miss2.length) mkGroup('Chaves ausentes (opcional)',miss2,true);
+    const h=document.createElement('p'); h.className='hint';
+    h.textContent='Descrições baseadas no guia da comunidade (carcam_instruction.txt); eixos e unidades não foram confirmados no jogo. Valores alterados ficam destacados.'; right.appendChild(h);
+  }
+  wrap.append(secs,right); p.appendChild(wrap);
+}
+
+/* ---------- painel ---------- */
+function renderFiles(){
+  const a=$('files'); a.innerHTML='';
+  S.files.forEach((f,i)=>{ const d=document.createElement('div'); d.className='f'+(i===S.sel?' sel':'');
+    d.innerHTML='<span>'+(S.edited.has(i)?'<span class="dot">● </span>':'')+f.name+'</span><small>'+fmtSize(S.edited.has(i)?S.edited.get(i).length:f.size)+'</small>';
+    d.onclick=()=>{ S.sel=i; if(S.tab==='cam' && i!==S.camIdx) S.tab='txt'; render(); }; a.appendChild(d); });
+}
+function render(){
+  renderFiles(); const p=$('pane'); p.innerHTML='';
+  const i=S.sel, f=S.files[i], b=current(i);
+  const tabs=document.createElement('div'); tabs.className='tabs';
+  const addTab=(id,t)=>{ const d=document.createElement('div'); d.className='tab'+(S.tab===id?' on':''); d.textContent=t; d.onclick=()=>{S.tab=id; render();}; tabs.appendChild(d); };
+  if(S.camIdx>=0){ addTab('cam','Câmeras (carcam.ini)'); }
+  addTab('txt','Arquivo: '+f.name); p.appendChild(tabs);
+  if(S.tab==='cam' && S.camIdx>=0){ renderCam(p); return; }
+  const row=document.createElement('div'); row.className='row';
+  const bE=document.createElement('button'); bE.textContent='Extrair'; bE.onclick=()=>dl(current(i),f.name);
+  row.appendChild(bE);
+  if(S.mode==='jpk'){
+    const bP=document.createElement('button'); bP.textContent='Substituir por arquivo…'; bP.onclick=()=>{ $('fRep').click(); };
+    row.appendChild(bP);
+  }
+  const bV=document.createElement('button'); bV.textContent='Reverter'; bV.disabled=!S.edited.has(i);
+  bV.onclick=()=>{ S.edited.delete(i); if(i===S.camIdx) loadCam(); render(); }; row.appendChild(bV);
+  const inf=document.createElement('span'); inf.className='hint';
+  inf.textContent=fmtSize(b.length)+(S.mode==='jpk'?' descomprimido · '+fmtSize(f.csize)+' no .jpk (original)':''); row.appendChild(inf);
+  p.appendChild(row);
+  if(looksText(b) && (ext(f.name)!=='p3d')){
+    const ta=document.createElement('textarea'); ta.spellcheck=false; ta.value=CarCam.toStr(b);
+    ta.oninput=()=>{ let t=ta.value.replace(/\r?\n/g,'\r\n');
+      if([...t].some(c=>c.charCodeAt(0)>255)){ status('Há caracteres fora do Latin-1; o jogo espera texto simples. Remova-os.','err'); return; }
+      S.edited.set(i,CarCam.toBytes(t)); if(i===S.camIdx) loadCam(); renderFiles(); status('Editado: '+f.name,'ok'); };
+    p.appendChild(ta);
+    const h=document.createElement('p'); h.className='hint'; h.textContent='Quebras de linha são gravadas como CRLF (padrão do jogo).'; p.appendChild(h);
+  } else {
+    const c=document.createElement('div'); c.className='card';
+    let hex=''; for(let k=0;k<Math.min(96,b.length);k++){ hex+=b[k].toString(16).padStart(2,'0')+(k%16===15?'\n':' '); }
+    c.innerHTML='<b>Arquivo binário</b> ('+ext(f.name).toUpperCase()+'). Use <i>Extrair</i> para editar fora (Blender, hex editor) e <i>Substituir</i> para recolocar; a recompressão LZSS e os offsets são recalculados automaticamente.<pre></pre>';
+    c.querySelector('pre').textContent=hex; p.appendChild(c);
+  }
+}
+$('fRep').onchange=async e=>{ const f=e.target.files[0]; e.target.value=''; if(!f) return;
+  const b=new Uint8Array(await f.arrayBuffer());
+  if(S.sel===S.camIdx && corrupted(b)){ status('O arquivo escolhido está corrompido (bytes EF BF BD). Não foi aplicado.','err'); return; }
+  S.edited.set(S.sel,b); if(S.sel===S.camIdx) loadCam(); status('Substituído: '+S.files[S.sel].name+' ('+fmtSize(b.length)+')','ok'); render(); };
+
+/* ---------- salvar ---------- */
+$('bSave').onclick=()=>{
+  try{
+    if(S.mode==='jpk'){
+      const out=JPK.rebuild(S.arc,S.edited);
+      dl(out,S.fname); status('Gerado '+S.fname+' ('+fmtSize(out.length)+') — verificado: cada arquivo alterado foi descomprimido de volta e conferido. Faça backup do original antes de copiar para o jogo.','ok');
+    } else { dl(current(0),S.fname); status('Salvo '+S.fname+' (texto). Para usar no jogo, ele precisa voltar para dentro do .jpk.','ok'); }
+  }catch(e){ status('Erro ao salvar: '+e.message,'err'); console.error(e); }
+};
+</script>
+</body>
+</html>

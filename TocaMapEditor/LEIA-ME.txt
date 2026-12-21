@@ -1,0 +1,40 @@
+TOCA Map Editor v2.2 - .AID (RD2) e .AIL (RD3). Duplo clique em TocaMapEditor.html (Chrome/Edge, offline).
+
+CONVERSAO .aid -> .ail
+- SEM pit : so dados do proprio .aid.
+- COM pit : usa uma REFERENCIA .ail (padrao: Mondello mon1.ail + mo2.aid, embutida). Cabecalho, secoes B/C e pares extras de pit vem da
+  referencia e sao remapeados para o pit lane do .aid (identico, byte a byte, ao conversor Python). EXPERIMENTAL: nao testado no jogo.
+  Para outra referencia: selecione juntos o .ail e o .aid do MESMO circuito (campo "Referencia").
+- "Forcar n par de pontos": corta 1 ponto/linha se for impar (todos os .ail originais que tenho tem nA par).
+
+LARGADA / GRID / MARCADORES
+- Registros A do .ail (e do .aid) trazem 4 bytes de flags: tipo, p1, p2, p3. Tipo 6 no registro 0 = linha de chegada/largada (dist = volta).
+  Tipo 13 (logo apos a largada) = provavel grid; tipo 10 com p1 crescente = contador (setor/checkpoint?). Significados INFERIDOS da posicao.
+- Shift+clique num ponto das linhas principais (ou lista) seleciona o registro; edite os 4 bytes ou "Largada/chegada aqui":
+  gira pontos, direcoes e distancias (inclusive pit) mantendo a volta; ida-e-volta devolve o original.
+
+PROJETO JSON: "Salvar projeto" guarda arquivo editado + original; reabra em "Abrir projeto .json". OBJ+JSON continua disponivel.
+VALIDACAO continua ativa (painel). .px (map): indisponivel (falta map.px original do RD3).
+
+v2.3: "Reamostrar p/ N pontos" (campo N) refaz as 5 linhas do .aid com N pontos (mesmo desenho) antes de converter; "Volta alvo (m)"
+multiplica as distancias dos registros (A/B/C) para a volta ficar igual ao TrackLength do .tra. Ambos opcionais (vazio = nao altera).
+
+v2.4 - PITLANE x GRID (descoberto comparando krt1.ail [sem pitlane] e eur1.ail [com pitlane], ambos originais do RD3)
+- Secao B (4 linhas de nB pontos) = pit lane. krt1.ail tem nB=0 (circuito sem pitlane).
+- Secao C (2 colunas de nC pontos + nC registros) = CORREDOR DO GRID, existe MESMO sem pitlane (krt1: nC=25, eur1: nC=48).
+  O registro C[k] e copia (direcao e distancia) do registro A[idx], idx=(marcador13-(nC-1-k)) mod nA; o ultimo termina no marcador tipo 13.
+  As duas colunas ficam ~3,4 m e ~6,9 m da borda (grupo 0) em direcao ao grupo 1. Teste: regenerando o C do krt1 o erro mediano foi 0,22 m.
+- Versoes antigas faziam "sem pit" com nB=nC=0 (nenhum original e assim) e "com pit" com C remapeado da Mondello pelas linhas de pit
+  (grid fora do lugar: carro no gramado/pitlane). Agora: SEM pitlane = nB=0 + grid gerado; COM pitlane = B da referencia + grid gerado.
+- "Regenerar corredor do grid neste .ail": mude o marcador 13 e regenere. Validacao avisa quando C nao termina no marcador.
+- Nº de slots: krt1=25, eur1=48 (use o que o circuito pedir). Offsets das colunas editaveis. Nao testado no jogo.
+
+=== v2.6 ===
+- Suavizacao na exportacao (Taubin, ciente do espacamento): caixa "Suavizar linhas" (ligada por padrao) + forca (1 leve, 8 normal, 30 forte).
+  Alisa quinas/zigue-zague das linhas de corrida e do pit antes de converter .aid -> .ail. Desloca os pontos no maximo ~1 m (forca 8); extremos do pit ficam fixos.
+- Pitlane (B) vem das linhas de pit do proprio .aid (v2.5), ja suavizadas.
+
+=== v2.7 ===
+- Boxes de parada (pit stop): cada registro tipo 3 da tabela de pit do .aid agora vira um PAR no .ail, como no eur1.ail:
+  (3, slot, 1, 0) + (4, slot, 0, 0). Antes os flags iam nos campos errados e a IA nao reconhecia o box (passava direto, devagar).
+  O registro tipo 6 (linha) recebe o n do primeiro slot. nB cresce (ex.: eur 64 -> 72).
