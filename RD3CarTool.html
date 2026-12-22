@@ -2136,7 +2136,7 @@ function readBlocks(P) {
   const blocks = new Map();
   for (const b of RD3.pssgFind(P.root, 'DATABLOCK')) {
     const dn = b.kids.find((k) => k.name === 'DATABLOCKDATA'); if (!dn) continue;
-    const streams = {}; for (const k of b.kids) if (k.name === 'DATABLOCKSTREAM') streams[k.a.renderType] = k.a;
+    const streams = {}; for (const k of b.kids) if (k.name === 'DATABLOCKSTREAM' && !(k.a.renderType in streams)) streams[k.a.renderType] = k.a;
     blocks.set(b.a.id, { start: dn.dataStart, count: b.a.elementCount, streams });
   }
   return blocks;
@@ -2167,7 +2167,7 @@ function readSources(P, blocks) {
         }
       }
     }
-    if (pos) rds.set(n.a.id, { idx, pos, nor, uv, nv });
+    if (pos || uv) rds.set(n.a.id, { idx, pos, nor, uv, nv: nv || (uv ? uv.length / 2 : 0) });
   }
   return rds;
 }
@@ -2189,25 +2189,41 @@ const readMat = (P, n) => {
 RD3.pssgMaterialFor = function (shader, texNames) {
   const s = String(shader || '').replace(/^#/, '').toLowerCase();
   const find = (re) => (texNames || []).find((t) => re.test(t.toLowerCase())) || null;
-  const body_d = find(/body_d/), body_n = find(/body_n/);
-  if (/glass/.test(s)) return { matName: 'glass', textures: ['clear_09.dds'], effectName: null };
+  const body_d = find(/body_d|_main\.|_main$/) , body_n = find(/body_n/);
+  if (/glass|window/.test(s)) return { matName: 'glass', textures: ['clear_09.dds'], effectName: null };
   if (/tyre|tread/.test(s)) return { matName: 'tyre', textures: ['tread.dds', 'tread_n.dds', 'dirt.dds'] };
   if (/glow/.test(s)) return { matName: 'light', textures: [] };
-  if (/wheel/.test(s)) return { matName: 'wheel', textures: [] };
-  if (/body|generic/.test(s)) return { matName: s, textures: [body_d, body_n] };
+  if (/wheel/.test(s)) return { matName: 'wheel', textures: [find(/wheel/)] };
+  if (/body|generic|light/.test(s)) return { matName: s, textures: [body_d, body_n] };
   return { matName: s, textures: [] };
 };
 
 /* 4. PSSG -> lista de LODs {index, name, scene, tris}. "LOD<n>_" é o grupo-raiz de cada nível. */
-RD3.pssgLods = function (P, texNames) {
+/* GRID/DiRT dividem a geometria: um .pssg tem Vertex/Normal, outro (livery) só UV/skin. Junta por id do RENDERDATASOURCE. */
+RD3.pssgSources = (P) => readSources(P, readBlocks(P));
+RD3.mergeSources = function (list) { // (mantido por compatibilidade)
+  const out = new Map();
+  for (const m of list) for (const [id, g] of m) {
+    const o = out.get(id); if (!o) { out.set(id, Object.assign({}, g)); continue; }
+    for (const k of ['pos', 'nor', 'uv']) if (!o[k] && g[k]) o[k] = g[k];
+    if (!o.idx.length) o.idx = g.idx;
+  }
+  return out;
+};
+RD3.pssgLods = function (P, texNames, ext) {
   const blocks = readBlocks(P), rds = readSources(P, blocks), res = [];
+  // ids de RENDERDATASOURCE podem se repetir entre arquivos com conteúdo diferente (highLOD x lowLOD):
+  // a fonte própria sempre vence; os outros arquivos só completam o que falta, se o nº de vértices bater.
+  if (ext) for (const [id, g] of rds) {
+    for (const e of ext) { const o = e.get(id); if (!o || o === g || o.nv !== g.nv) continue; for (const k of ['pos', 'nor', 'uv']) if (!g[k] && o[k]) g[k] = o[k]; }
+  }
   const root = RD3.pssgFind(P.root, 'ROOTNODE')[0]; if (!root) return res;
   const build = (n) => {
     const node = { name: nodeName(n) || 'node', matrix: readMat(P, n), children: [], groups: [] };
     for (const k of n.kids) {
-      if (k.name === 'MATRIXPALETTEJOINTRENDERINSTANCE') {
+      if (k.name === 'MATRIXPALETTEJOINTRENDERINSTANCE' || k.name === 'MATRIXPALETTERENDERINSTANCE') {
         const ris = k.kids.find((c) => c.name === 'RENDERINSTANCESOURCE'); const g = ris && rds.get(String(ris.a.source).replace(/^#/, ''));
-        if (!g || k.a.indexOffset == null) continue;
+        if (!g || !g.pos || k.a.indexOffset == null) continue;
         const s = sliceGroup(g, k.a.indexOffset, k.a.indicesCountFromOffset); if (!s) continue;
         const mm = RD3.pssgMaterialFor(k.a.shader, texNames);
         node.groups.push(Object.assign(s, { name: String(k.a.shader || '').replace(/^#/, '') || 'mat', matName: mm.matName, textures: mm.textures, uv2: null, tan: null, bin: null }));
@@ -2263,6 +2279,46 @@ RD3.mergeLodsByIndex = function (lods) {
   const m = new Map(); for (const l of lods) { const o = m.get(l.index); if (!o || l.tris > o.tris) m.set(l.index, l); }
   return [...m.values()].sort((a, b) => a.index - b.index);
 };
+/* ---------- 5b. IDs de parte a partir dos nomes dos frames (convenção F1 2010/2012, GRID, DiRT: "x0_wheel_fl"...) ---------- */
+const CORNER = { fl: 0, fr: 1, bl: 2, br: 3 };
+const WHEEL_BASE = { caliper: [42, 48, 54, 60], disc: [43, 49, 55, 61], alloy: [44, 50, 56, 62], tyre: [46, 52, 58, 64] };
+const NAME_RULES = [
+  [/^wheel_(fl|fr|bl|br)$/, (m) => WHEEL_BASE.alloy[CORNER[m[1]]]],
+  [/^tyre_(fl|fr|bl|br)$/, (m) => WHEEL_BASE.tyre[CORNER[m[1]]]],
+  [/^disc_(fl|fr|bl|br)$/, (m) => WHEEL_BASE.disc[CORNER[m[1]]]],
+  [/^(hub_)?caliper_(fl|fr|bl|br)$/, (m) => WHEEL_BASE.caliper[CORNER[m[2]]]],
+  [/^wing_mirror_r$|^mirror_r$/, () => 27], [/^wing_mirror_l$|^mirror_l$/, () => 28],
+  [/^steering_wheel$/, () => 11], [/^(safetycell|main_body|body)$/, () => 0],
+  [/^(spoiler|rear_wing|spoiler_b)$/, () => 1], [/^(bonnet|hood)$/, () => 2],
+  [/^wing_fl$/, () => 3], [/^wing_fr$/, () => 4], [/^bumper_f(m)?$/, () => 5], [/^bumper_(b|r)(m)?$/, () => 14],
+  [/^door_fl$/, () => 12], [/^door_fr$/, () => 13], [/^window_f$/, () => 32], [/^(window_b|window_r|rear_window)$/, () => 31],
+  [/^window_l$/, () => 33], [/^window_rt$/, () => 34], [/^roof$/, () => 66], [/^seat$/, () => 71], [/^driver$/, () => 72], [/^(helmet|driver_head)$/, () => 73],
+];
+RD3.guessPartId = function (name) {
+  const n = String(name || '').toLowerCase().replace(/^x\d+_/, '');
+  for (const [re, fn] of NAME_RULES) { const m = re.exec(n); if (m) return fn(m); }
+  return -1;
+};
+/* atribui IDs a frames ainda sem parte; cada ID é usado uma vez por LOD. Retorna [{name,id}] */
+RD3.autoAssignPartIds = function (model, lodIndex) {
+  const lod = model.lods[lodIndex], used = new Set(RD3.listFrames(lod).filter((f) => f.partId >= 0).map((f) => f.partId)), out = [];
+  for (const f of RD3.listFrames(lod)) {
+    if (f.partId >= 0) continue; const id = RD3.guessPartId(f.label || f.name); if (id >= 0 && !used.has(id)) { f.partId = id; used.add(id); out.push({ name: f.label || f.name, id }); }
+  }
+  return out;
+};
+/* geometria de frames SEM parte não aparece no jogo (só partes do part.map são desenhadas):
+   copia a malha deles para o frame `target` (mantendo a posição no mundo) e apaga o frame. */
+RD3.mergeUnmappedInto = function (model, lodIndex, target) {
+  const lod = model.lods[lodIndex], inv = M4.invert(RD3.worldMatrix(target)); let n = 0;
+  for (const f of RD3.listFrames(lod).slice()) {
+    if (f === target || f.partId >= 0 || !f.meshes.length) continue;
+    RD3.transformFrameGeometry(f, M4.mul(RD3.worldMatrix(f), inv));
+    target.meshes.push(...f.meshes); f.meshes = []; n += f.meshes.length || 1;
+  }
+  return n;
+};
+
 /* ---------- 6. distribuição em 5 LODs ----------
  * entrada: lista de LODs lidos (de um ou vários .pssg), já ordenada do mais ao menos detalhado.
  * saída  : 5 entradas {src, target, tris, mode} onde mode = 'direto' | 'reduzido' | 'cópia'
@@ -3115,7 +3171,8 @@ function renderParts() {
   const lod = curLod(); const frames = RD3.listFrames(lod); const byPart = new Map(); frames.forEach((f, i) => { if (f.partId >= 0) byPart.set(f.partId, i); });
   const ft = h('input', { type: 'text', placeholder: 'filtrar por ID ou nome…', value: S.partFilter || '', oninput: (e) => { S.partFilter = e.target.value; renderParts(); const i = $('#pane-parts input[type=text]'); i.focus(); i.setSelectionRange(99, 99); } });
   const only = h('label', { class: 'chk', style: 'display:flex;gap:4px' }, h('input', { type: 'checkbox', checked: !!S.partOnlyMapped, onchange: (e) => { S.partOnlyMapped = e.target.checked; renderParts(); } }), 'só mapeadas');
-  pane.append(h('div', { class: 'hint', style: 'margin-bottom:6px' }, `Tabela do LOD ${S.lod}: ${byPart.size} partes mapeadas de ${frames.length} frames. "Atribuir" liga a parte ao frame selecionado.`), h('div', { class: 'tools' }, ft, only), h('div', { class: 'tools' }, h('button', { class: 'btn sm', title: 'Abra o .p3d e o part.map (ou o .big) de um carro original; os IDs de parte que faltam aqui são criados como frames vazios', onclick: completeFromDonor }, 'Completar partes de outro carro…')));
+  pane.append(h('div', { class: 'hint', style: 'margin-bottom:6px' }, `Tabela do LOD ${S.lod}: ${byPart.size} partes mapeadas de ${frames.length} frames. "Atribuir" liga a parte ao frame selecionado.`), h('div', { class: 'tools' }, ft, only), h('div', { class: 'tools' }, h('button', { class: 'btn sm', title: 'Abra o .p3d e o part.map (ou o .big) de um carro original; os IDs de parte que faltam aqui são criados como frames vazios', onclick: completeFromDonor }, 'Completar partes de outro carro…'),
+    h('button', { class: 'btn sm', title: 'Reconhece nomes como x0_wheel_fl, x0_tyre_br, x0_wing_mirror_r, x0_steering_wheel… (F1 2010/2012, GRID, DiRT) e atribui o ID de parte do RD3 em todos os LODs. Depois, a geometria de frames sem parte é copiada para o corpo (ID 0), porque o jogo só desenha frames do part.map.', onclick: autoIds }, 'Atribuir IDs pelo nome + juntar sobras no corpo')));
   const t = h('table', { class: 'pm' }, h('tr', {}, h('th', {}, 'ID'), h('th', {}, 'Nome'), h('th', {}, 'Frame'), h('th', {}, '')));
   const q = (S.partFilter || '').toLowerCase();
   for (let id = 0; id < S.pmSlots; id++) {
@@ -3284,17 +3341,23 @@ async function showPssgDialog(files) {
       for (const t of RD3.pssgTextures(P)) { const o = texs.find((x) => x.name === t.name); if (!o) texs.push(Object.assign(t, { from: f.name })); else if (t.w * t.h > o.w * o.h) Object.assign(o, t, { from: f.name }); }
     }
     const names = texs.map((t) => t.name);
-    for (const f of files) {
-      const P = RD3.parsePSSG(f.data);
-      for (const l of RD3.pssgLods(P, names)) lods.push(Object.assign(l, { file: f.name }));
-    }
+    const Ps = files.map((f) => RD3.parsePSSG(f.data));
+    const srcs = Ps.map((P) => RD3.pssgSources(P));
+    var diag = { rds: new Set(srcs.flatMap((m) => [...m.keys()])).size, withPos: new Set(srcs.flatMap((m) => [...m].filter(([, g]) => g.pos).map(([k]) => k))).size, tex: texs.length };
+    files.forEach((f, i) => { for (const l of RD3.pssgLods(Ps[i], names, srcs)) if (l.tris > 0) lods.push(Object.assign(l, { file: f.name })); });
   } catch (e) { console.error(e); log('Erro ao ler PSSG: ' + e.message, 'err'); return; }
   const all = lods.slice(); lods = RD3.mergeLodsByIndex(lods);
-  if (!lods.length && !texs.length) { log('Nenhum LOD ou textura encontrado nos .pssg (esperado: nós "LOD0_", "LOD1_"…).', 'warn'); return; }
+  if (!lods.length) {
+    let why = 'Nenhum LOD com geometria encontrado.';
+    if (diag && !diag.rds) why = `Estes .pssg só têm texturas (${diag.tex}) — não há malhas. Carregue também o .pssg que contém a geometria do carro (vértices).`;
+    else if (diag && diag.rds && !diag.withPos) why = `Há ${diag.rds} malha(s), mas sem posições de vértice (só UV/índices de skin — típico do *_livery.pssg do GRID). Carregue junto o .pssg principal do carro, que tem Vertex/Normal.`;
+    log(why, 'warn'); alert(why);
+    if (!texs.length) return;
+  }
   const cb = (label, checked) => { const i = h('input', { type: 'checkbox', checked }); i.addEventListener('change', render); return { i, row: h('label', { class: 'chk' }, i, label) }; };
   const dec = cb('Reduzir triângulos para preencher LODs que faltam (senão, copia o LOD mais próximo)', true);
   const impTex = cb('Converter texturas do .pssg (DXT) e adicionar ao tex.big', true);
-  const flipV = cb('Inverter V das UVs', true);
+  const flipV = cb('Inverter V das UVs (PSSG já usa o mesmo sentido do RD3 — deixe desmarcado)', false);
   const applyBody = cb('Aplicar body_d/body_n nos materiais da carroceria (neste carro body_d é a textura do piloto, não a pintura — normalmente deixe desmarcado)', false);
   const presetSel = h('select', {}, Object.entries(RD3.AXIS_PRESETS).map(([k, v]) => h('option', { value: k, selected: k === 'd3d' }, v.label)));
   const scale = h('input', { type: 'number', step: 'any', value: 1 });
@@ -3310,7 +3373,7 @@ async function showPssgDialog(files) {
     tbl.innerHTML = '';
     tbl.append(h('table', { class: 'tbl' }, h('tr', {}, ['Slot RD3', 'Origem', 'Arquivo', 'Triângulos origem', 'Ação', 'Triângulos finais'].map((t) => h('th', {}, t))),
       plan.map((p, i) => h('tr', {}, h('td', {}, 'LOD ' + i), h('td', {}, p.src.name), h('td', {}, p.src.file), h('td', {}, String(p.src.tris)), h('td', {}, p.mode), h('td', {}, String(p.tris))))));
-    info.textContent = `${all.length} grupo(s) LOD lidos, ${lods.length} após juntar os arquivos; ${texs.length} textura(s). Orçamento: cada LOD tem metade dos triângulos do anterior.`;
+    info.textContent = `${all.length} grupo(s) LOD lidos, ${lods.length} após juntar os arquivos; ${texs.length} textura(s). Orçamento: cada LOD tem metade dos triângulos do anterior.` + (diag && diag.rds > diag.withPos ? ` ATENÇÃO: ${diag.rds - diag.withPos} de ${diag.rds} malhas não têm vértices nos arquivos carregados (GRID/DiRT guardam a geometria em outro .pssg) e foram ignoradas.` : '');
   }
   const texList = h('div', { class: 'hint' }, texs.length ? 'Texturas: ' + texs.map((t) => `${t.name} (${t.w}×${t.h} ${t.fmt}${t.ok ? '' : ' — formato não suportado'}) de ${t.from}`).join(' · ') : 'Nenhuma textura encontrada. Carregue também livery_01/textures_high/*.pssg.');
   render();
@@ -3401,6 +3464,19 @@ function boot() {
 window.addEventListener('DOMContentLoaded', boot);
 window.RD3App = { S, V, loadFiles, fitView, refreshAll };
 
+function autoIds() {
+  mutate('Atribuir IDs pelo nome', () => {
+    S.model.lods.forEach((lod, li) => {
+      const a = RD3.autoAssignPartIds(S.model, li);
+      let body = RD3.listFrames(lod).find((f) => f.partId === 0);
+      if (!body) { body = RD3.listFrames(lod).find((f) => f.meshes.length && f.partId < 0); if (body) body.partId = 0; }
+      if (body) RD3.mergeUnmappedInto(S.model, li, body);
+      for (const f of RD3.listFrames(lod).slice()) if (f.partId < 0 && !f.meshes.length && f.parent) RD3.removeFrame(lod, f);
+      log(`LOD ${li}: ${a.length} IDs atribuídos pelo nome` + (body ? '; sobras juntadas no corpo' : '; ATENÇÃO: nenhum frame com malha para ser o corpo (ID 0)'), 'ok');
+    });
+    RD3.relink(S.model);
+  });
+}
 async function completeFromDonor() {
   const fl = await pickFiles('.p3d,.big,.map', true); if (!fl || !fl.length) return;
   const files = await readFiles(fl); let donor = null, pm = null;
