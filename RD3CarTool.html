@@ -115,6 +115,15 @@ table.pm tr.m{cursor:pointer} table.pm tr.m:hover{background:var(--panel2)} tabl
   #vpwrap{min-height:320px}
   .lodsel{margin-left:0}
 }
+#modalBox:has(.gm){max-width:880px}
+.gm .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:8px 0}
+.gm .fld{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut,#666)}
+.gm .fld input{padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg,#fff);color:inherit;font:inherit}
+.gm .tblwrap{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.gm .tbl{width:100%;border-collapse:collapse;font-size:12px}
+.gm .tbl th,.gm .tbl td{padding:3px 6px;text-align:left;border-bottom:1px solid var(--line)}
+.gm .tbl tr:hover td{background:rgba(128,128,128,.12)}
+.gm .btnrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
 </style>
 </head>
 <body>
@@ -123,6 +132,7 @@ table.pm tr.m{cursor:pointer} table.pm tr.m:hover{background:var(--panel2)} tabl
     <div class="brand"><span class="logo">RD3</span> Car Tool</div>
     <div class="tb">
       <button class="btn pri" id="btnOpen" title="Abrir .p3d, .big, tex.big, part.map (vários de uma vez)">Abrir arquivos…</button>
+      <button class="btn" id="btnGame" title="CarType.big (ficha do carro) e champ.big (campeonatos)">Carro / Campeonato…</button>
       <button class="btn" id="btnImport" title="Importar .obj, .3ds, .fbx ou .p3d para o LOD atual">Importar modelo…</button>
       <button class="btn" id="btnNew">Novo</button>
       <span class="sep"></span>
@@ -2352,6 +2362,110 @@ RD3.distributeLods = function (lods, opts = {}) {
 };
 })();
 
+/* RD3CarTool - dados do jogo fora do .p3d: CarType.big (fichas dos tipos de carro) e champ.big (campeonatos).
+ * Tudo em texto; as alterações são cirúrgicas (o resto do arquivo é preservado byte a byte). */
+(function () {
+const dec = (u8) => new TextDecoder('latin1').decode(u8);
+const enc = (s) => { const o = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) o[i] = s.charCodeAt(i) & 255; return o; };
+const eolOf = (t) => (/\r\n/.test(t) ? '\r\n' : '\n');
+const esc = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/* ---------- CarType ---------- */
+RD3.CARTYPE_KEYS = ['StringID', 'FullName', 'ShortName', 'Manufacturer', 'Weight', 'BHP', '0To60', 'HOFIndex'];
+RD3.parseCarType = function (text) {
+  const o = {}; for (const m of text.matchAll(/^\s*([A-Za-z0-9_]+)\s*=+\s*(.*?)\s*$/gm)) o[m[1]] = m[2];
+  return o;
+};
+/* texto no mesmo formato dos .ini originais ([info], CRLF, "HOFIndex = N"). Sem comentários: o parser do jogo é desconhecido. */
+RD3.buildCarType = function (i, eol = '\r\n') {
+  const v = (k, d = '') => (i[k] == null || i[k] === '' ? d : String(i[k]));
+  const L = ['[info]', 'StringID=' + v('StringID'), 'FullName=' + v('FullName'), 'ShortName=' + v('ShortName', v('FullName')), 'Manufacturer=' + v('Manufacturer'),
+    'Weight=' + v('Weight', '1000'), 'BHP=' + v('BHP', '300'), '0To60=' + v('0To60', '5'), 'HOFIndex = ' + v('HOFIndex')];
+  if (i.UnderShadow != null && i.UnderShadow !== '') L.push('UnderShadow=' + i.UnderShadow);
+  return L.join(eol) + eol;
+};
+RD3.carTypeList = (big) => big.entries.map((e) => ({ file: e.name, info: RD3.parseCarType(dec(e.data)) }));
+RD3.nextFreeHOF = function (list, wanted) {
+  const used = new Set(list.map((x) => +x.info.HOFIndex).filter((n) => n > 0));
+  if (wanted > 0 && !used.has(+wanted)) return +wanted;
+  let n = Math.max(0, ...used) + 1; return n;
+};
+RD3.carTypeProblems = function (list) {
+  const out = [], seenH = new Map(), seenS = new Map();
+  for (const x of list) {
+    const h = x.info.HOFIndex, s = String(x.info.StringID || '').toLowerCase();
+    if (h != null) { if (seenH.has(h)) out.push(`HOFIndex ${h} repetido: ${seenH.get(h)} e ${x.file}`); else seenH.set(h, x.file); }
+    if (s) { if (seenS.has(s)) out.push(`StringID "${x.info.StringID}" repetido: ${seenS.get(s)} e ${x.file}`); else seenS.set(s, x.file); }
+    for (const k of ['StringID', 'FullName', 'Manufacturer', 'Weight', 'HOFIndex']) if (x.info[k] == null) out.push(`${x.file}: falta ${k}`);
+  }
+  return out;
+};
+/* insere/atualiza `file` mantendo a ordem alfabética (sem diferenciar maiúsculas) como no CarType.big original */
+RD3.carTypeUpsert = function (big, file, text) {
+  const entries = big.entries.slice(), data = enc(text), i = entries.findIndex((e) => e.name.toLowerCase() === file.toLowerCase());
+  if (i >= 0) entries[i] = Object.assign({}, entries[i], { data });
+  else { let at = entries.findIndex((e) => e.name.toLowerCase() > file.toLowerCase()); if (at < 0) at = entries.length; entries.splice(at, 0, { name: file, data }); }
+  return Object.assign({}, big, { entries });
+};
+RD3.isCarTypeBig = (big) => big.entries.length > 3 && big.entries.every((e) => /\.ini$/i.test(e.name)) && /StringID\s*=/i.test(dec(big.entries[0].data));
+RD3.isChampBig = (big) => big.entries.length > 3 && big.entries.every((e) => /\.ini$/i.test(e.name)) && /^\[General\]/m.test(dec(big.entries[0].data)) && /^\[Race \d+\]/m.test(dec(big.entries[0].data));
+
+/* ---------- campeonatos ---------- */
+const getKey = (t, k) => { const m = new RegExp('^' + esc(k) + '\\s*=\\s*(.*?)\\s*$', 'm').exec(t); return m ? m[1] : ''; };
+const setKey = (t, k, v) => { const re = new RegExp('^(' + esc(k) + '\\s*=\\s*).*$', 'm'); return re.test(t) ? t.replace(re, (a, p) => p + v) : t; };
+const driverBlocks = (t) => { const out = [], re = /^\[Driver (\d+)\]/gm; let m, last = null; const hs = [];
+  while ((m = re.exec(t))) hs.push({ n: +m[1], at: m.index });
+  hs.forEach((h, i) => { let end = t.length; const nx = /^\[(?!Driver \d+\])/m; nx.lastIndex = 0; const rest = t.slice(h.at + 1); const mm = /^\[(?!Driver \d+\])/m.exec(rest); const nextDrv = hs[i + 1] ? hs[i + 1].at : t.length; end = Math.min(nextDrv, mm ? h.at + 1 + mm.index : t.length); out.push({ n: h.n, at: h.at, end, text: t.slice(h.at, end) }); }); return out; };
+RD3.champInfo = function (text) {
+  const g = (k) => getKey(text, k);
+  return { name: g('Name'), nameShort: g('NameShort'), type: g('RaceType'), discipline: g('Discipline'), racesNum: +g('RacesNum') || 0, driversNum: +g('DriversNum') || 0,
+    offerCar: g('CareerOfferCarID'), offerTeam: g('CareerOfferTeamID'), playerNumber: g('PlayerNumber'),
+    tracks: [...text.matchAll(/^TrackID\s*=\s*(\S+)/gm)].map((m) => m[1]),
+    drivers: driverBlocks(text).map((b) => ({ n: b.n, name: getKey(b.text, 'Name'), carUID: getKey(b.text, 'CarUID'), team: getKey(b.text, 'Team'), number: getKey(b.text, 'DriverNumber') })) };
+};
+/* clona o último [Driver N] (mantém todos os campos do arquivo) e troca nome/carro/equipe/número */
+RD3.champAddDriver = function (text, d) {
+  const eol = eolOf(text), bl = driverBlocks(text); if (!bl.length) throw new Error('Campeonato sem [Driver n] para usar de modelo');
+  const last = bl[bl.length - 1], n = Math.max(...bl.map((b) => b.n)) + 1;
+  let b = last.text.replace(/^\[Driver \d+\]/, `[Driver ${n}]`);
+  b = setKey(b, 'Name', d.name); b = setKey(b, 'CarUID', d.carUID); b = setKey(b, 'Team', d.team); b = setKey(b, 'DriverNumber', d.number);
+  for (const k of ['AIAggression', 'AIControl', 'AIMistakes', 'AISpeedIn', 'AISpeedOut', 'AIStartline']) if (d.ai != null) b = setKey(b, k, Number(d.ai).toFixed(6));
+  b = b.replace(/^(GridPosition\d+\s*=\s*).*$/gm, (a, p) => p + (bl.length + 1));
+  b = b.replace(/\s*$/, '') + eol + eol;
+  const head = text.slice(0, last.end).replace(/\s*$/, '') + eol + eol;
+  let out = head + b + text.slice(last.end).replace(/^\s*/, '');
+  out = setKey(out, 'DriversNum', bl.length + 1);
+  return out;
+};
+RD3.champRemoveDriver = function (text, n) {
+  const bl = driverBlocks(text), t = bl.find((b) => b.n === n); if (!t) return text;
+  let out = text.slice(0, t.at) + text.slice(t.end);
+  // renumera
+  let k = 0; out = out.replace(/^\[Driver \d+\]/gm, () => `[Driver ${++k}]`); return setKey(out, 'DriversNum', k);
+};
+RD3.champSetOffer = (text, carUID, teamId) => { let t = setKey(text, 'CareerOfferCarID', carUID); if (teamId) t = setKey(t, 'CareerOfferTeamID', teamId); return t; };
+RD3.champUpsert = function (big, file, text) { return RD3.carTypeUpsert(big, file, text); };
+
+/* ---------- ficha do carro (texto para guardar junto do mod) ---------- */
+RD3.carSheet = function (i, x) {
+  const L = [];
+  L.push('FICHA DO CARRO / CAR SHEET', '='.repeat(40), '');
+  L.push('[CarType]  -> arquivo dentro de CarType.big: ' + (x.iniFile || ''));
+  for (const k of RD3.CARTYPE_KEYS) L.push('  ' + k.padEnd(13) + ': ' + (i[k] ?? ''));
+  L.push('', '[Arquivos]');
+  L.push('  Modelo       : ' + (x.p3d || '(nome do tipo).p3d') + '   (nome = StringID do CarType)');
+  L.push('  Pacote       : ' + (x.pack || '') + '.big   -> pasta cardata\\' + String(x.pack || '').slice(0, 4) + '\\');
+  L.push('  Junto        : dry.big e wet.big na mesma pasta');
+  L.push('  type.ini     : type=' + (i.StringID || ''));
+  L.push('  num.ini      : seções [' + (x.pack || '') + '], [' + (x.pack || '') + '_01]...  Livery=<textura>');
+  L.push('  CarUID       : ' + (x.pack || '') + '/' + (i.StringID || '') + '   (usado nos campeonatos / champ.big)');
+  if (x.team) L.push('  Equipe       : ' + x.team);
+  if (x.notes) L.push('', '[Notas]', ...String(x.notes).split(/\r?\n/).map((s) => '  ' + s));
+  L.push('', '[Checklist]', '  [ ] StringID único no CarType.big', '  [ ] HOFIndex único', '  [ ] IDs de parte do part.map presentes em todos os LODs', '  [ ] tex.big contém todas as texturas citadas no .p3d', '  [ ] type.ini e num.ini com o id do pacote');
+  return L.join('\r\n') + '\r\n';
+};
+})();
+
 RD3.PART_NAMES = RD3.parsePartNames("#0    main_body\r\n#1    spoiler\r\n#2    bonnet\r\n#3    fl_wing\r\n#4    fr_wing\r\n#5    f_bumper\r\n#6    number - on front glass\r\n#7    Driver Name on back_l_glass\r\n#8    number - on rear glass\r\n#9    Driver Name on back_r_glass\r\n#10   rollcage\r\n#11   steering_wheel\r\n#12   l_door\r\n#13   r_door\r\n#14   b_bumper\r\n#15   f_wiper BMW M1\r\n#16   fr_light\r\n#17   fl_light\r\n#18   fr_light_pod\r\n#19   fl_light_pod\r\n#20   bl_light            Brake and R Gear?\r\n#21   br_light_pod\r\n#22   bl_light_pod\r\n\r\n#24   fl_light_pod Quattro/Stratos\r\n#25   fr_light_pod Quattro/Stratos\r\n#26   br_light            Brake and R Gear?\r\n#27   right mirror\r\n#28   left mirror\r\n#29   f_visor\r\n#30   b_visor\r\n#31   back_glass\r\n#32   front_glass\r\n#33   left_glass\r\n#34   right_glass\r\n#35   back_r_glass\r\n#36   back_l_glass\r\n#37   br_door\r\n#38   bl_door\r\n#39   br_wing\r\n#40   bl_wing\r\n#41   rear_bone\r\n#42   fl_caliper brake\r\n#43   fl_disc\r\n#44   fl_alloy\r\n\r\n#46   fl_tyre\r\n\r\n#48   fr_caliper brake\r\n#49   fr_disc\r\n#50   fr_alloy\r\n\r\n#52   fr_tyre\r\n\r\n#54   bl_caliper\r\n#55   bl_disc\r\n#56   bl_alloy\r\n\r\n#58   bl_tyre\r\n\r\n#60   br_caliper \r\n#61   br_disc\r\n#62   br_alloy \r\n\r\n#64   br_tyre\r\n\r\n#66   roof\r\n\r\n#71   seat\r\n#72   driver\r\n#73   dr_head\r\n#74   dr_rt_arm\r\n#75   dr_lf_arm\r\n#76   Driver Name on back_glass\r\n\r\n#79   l_wiper\r\n#80   l_wiper_anim_1\r\n#81   l_wiper_anim_2\r\n#82   l_wiper_anim_3\r\n#83   r_wiper\r\n#84   r_wiper_anim_1\r\n#85   r_wiper_anim_2\r\n#86   r_wiper_anim_3\r\n#87   bl_light_pod (Reverse 350Z)\r\n\r\n#89   br_light_pod (Reverse 350Z)               \r\n\r\n#91   f_wiper_anim_1 BMW M1\r\n#92   f_wiper_anim_2 BMW M1\r\n#93   f_wiper_anim_3 BMW M1\r\n#94   bl_exhaust\r\n#95   br_exhaust\r\n\r\n#98   rear_axle\r\n\r\n#99   left exhaust animation\r\n#100  right exhaust animation\r\n#101  Left  Side https://prnt.sc/BCYhEMcTjodF  On Multiple Cars\r\n#102  Right Side https://prnt.sc/KILMuGGjgClo  On Multiple Cars\r\n#103   fl_struts\r\n#104   fr_struts\r\n#105   bl_struts\r\n#106   br_struts\r\n#107 Honda Ariel Atom Front \"Nose\"\r\n\r\n#108 Active Left Light? *RD2 only!*\r\n#109 Active Right Light? *RD2 only!*\r\n\r\n#113   b_r_bumper\r\n#114   b_l_bumper\r\n#115   Honda Lawnmower Bonnet\r\n\r\n#117   engine\r\n#118   high_bonnet\r\n\r\n#124   Second Driver (Pilot)\r\n#125   Honda Lawnmower High Bonnet\r\n#126   b_uf   (back box)\r\n#127   front_axle\r\n\r\n#130   eng_fan_01\r\n#131   eng_fan_02\r\n#132   ULTIMA CAR ENGINE BUILDING REAR\r\n#133   driver's glass\r\n\r\n\r\n\r\n\r\n#134   ??? Box Under Car ???                                            https://prnt.sc/4Etlt7eG1jTU\r\n#135   front left first light   Box                                     https://prnt.sc/YE6RzasFybqk\r\n#136   front left second light  Box                                     https://prnt.sc/dnea75FdK08J\r\n#137   front right second light Box                                     https://prnt.sc/GvTGahCE49K0\r\n#138   front right first light  Box                                     https://prnt.sc/dj-q5ySCsh8n\r\n#139   Left Light Reverse Gear Box                           https://prnt.sc/IIrM_n4LbCqd\r\n#140   Right Light Reverse Gear Box                          https://prnt.sc/TyrOuXQERm3E\r\n#141   back left second light   Box                                     https://prnt.sc/_kCCld6HzZlD\r\n#142   back middle light Box (But on EVO VIII back left second light Box) - Brake\r\n\r\n#144   back right first light   Box                                          https://prnt.sc/I0WVNje6EO_l\r\n#145   back right first light Box (Brake)\r\n#146   back middle light Box (Brake)\r\n#147   back left first light    Box (brake and Reverse RALX Model Left Side)    https://prnt.sc/uuBnWEfuNr_2\r\n#148   back left second light Box  (Brake)   https://prnt.sc/qgDTl_hBzbJ7\r\n\r\n#150   back right second light  Box (brake and Reverse RALX Model right Side)   https://prnt.sc/9AdgkLoIphKB\r\n#151   back right second light Box (Brake)   https://prnt.sc/8jjiRmFJKCPv\r\n\r\n#153   driver_r_foot\r\n#154   drover l_foot\r\n#155 ??? https://prnt.sc/Y5ohqER6cb1T\r\n#156 ??? https://prnt.sc/FWwXkJsSN90T\r\n#157 Honda Lawnmower Driver Legs\r\n\r\n\r\n#178   fr_shock\r\n#179   fl_shock\r\n#180   br_shock  \r\n#181   bl_shock\r\n#182 b_wiper\r\n#186 b_wiper_anim1\r\n#187 b_wiper_anim2\r\n#188 b_wiper_anim3\r\n\r\n#192  stickers on back left glass\r\n#193  stickers on back right glass\r\n\r\n#194  Monster Truck Front Transmission Shaft\r\n#195  Monster Truck Rear  Transmission Shaft\r\n\r\n#196   Box On The Roof    https://prnt.sc/yMdRx7YU_ARw\r\n#197   Box Over The Roof  https://prnt.sc/Lw2YzHQaNy9u\r\n\r\n#198   bl_fender\r\n#199   bl_fender anim_1?\r\n#200   bl_fender anim_2?\r\n\r\n#201   br_fender\r\n#202   br_fender anim_1?\r\n#203   br_fender anim_2?\r\n\r\n#204   fl_fender\r\n#205   fl_fender anim_1?\r\n#206   fl_fender anim_2?\r\n\r\n#207   fr_fender\r\n#208   fr_fender anim_1?\r\n#209   fr_fender anim_2?\r\n\r\n#210 right arm Honda Lawnmower Driver\r\n#211 right hand Honda Lawnmower Driver\r\n#212 right hand Honda Lawnmower Driver\r\n\r\n#213 left arm Honda Lawnmower Driver\r\n#214 left hand Honda Lawnmower Driver\r\n#215 left  hand Honda Lawnmower Driver\r\n\r\n#216 right leg Honda Quad Driver\r\n#217 right leg Honda Quad Driver\r\n#218 right foot Honda Quad Driver\r\n\r\n#219 left leg Honda Quad Driver\r\n#220 left leg Honda Quad Driver\r\n#221 left foot Honda Quad Driver\r\n\r\n");
 </script>
 <script>/* RD3CarTool - app state, undo, file loading, textures, export */
@@ -2515,6 +2629,8 @@ function openBigOrPak(f) {
     log(`tex.big (JPAK) "${f.name}": ${S.pak.entries.length} texturas`, 'ok'); return;
   }
   const big = RD3.parseBig(f.data);
+  if (RD3.isCarTypeBig(big)) { S.carType = { name: f.name, big }; S.gameFiles = true; log(`CarType.big "${f.name}": ${big.entries.length} tipos de carro`, 'ok'); return; }
+  if (RD3.isChampBig(big)) { S.champ = { name: f.name, big }; S.gameFiles = true; log(`champ.big "${f.name}": ${big.entries.length} campeonatos`, 'ok'); return; }
   const texOnly = big.entries.length && big.entries.every((e) => /\.dds$/i.test(e.name));
   if (texOnly) {
     S.libs = S.libs.filter((l) => l.name !== f.name);
@@ -2557,7 +2673,8 @@ async function loadFiles(fileList, mode) {
   }
   if (p3dOpened) { S.modelLoaded = true; if (S.pendingPM) applyPM(S.pendingPM, 'part.map'); }
   geomChanged(true);
-  if (pssgs.length) showPssgDialog(pssgs);
+  if (S.gameFiles) { S.gameFiles = false; showGameDialog(); }
+  else if (pssgs.length) showPssgDialog(pssgs);
   else if (models.length) showImportDialog(models[0], { mtl, images, models, pm: importPM });
   else if (images.length) showTextureAddDialog(images);
   refreshAll();
@@ -3409,6 +3526,90 @@ async function showPssgDialog(files) {
   }
 }
 
+/* ===================== CARRO / CAMPEONATO (CarType.big + champ.big) ===================== */
+function showGameDialog(startTab) {
+  const car = S.gameCar = S.gameCar || (() => {
+    const pack = RD3.stripExt(S.carBigName || '').replace(/\.big$/i, '') || 'xxxx_00';
+    const type = RD3.stripExt(S.p3dName || '').toUpperCase().slice(0, 3);
+    return { info: { StringID: type, FullName: '', ShortName: '', Manufacturer: '', Weight: 1000, BHP: 300, '0To60': 5, HOFIndex: '' }, pack, team: '', number: '1', driver: 'Player', skin: '', notes: '' };
+  })();
+  let tab = startTab || (S.carType || S.champ ? (S.champ && !S.carType ? 'champ' : 'type') : 'car');
+  const body = h('div', { class: 'gm' });
+  const dec = (u8) => new TextDecoder('latin1').decode(u8);
+  const fld = (label, obj, key, opts = {}) => { const i = h('input', { type: opts.type || 'text', value: obj[key] ?? '', placeholder: opts.ph || '', title: opts.title || '' }); i.addEventListener('input', () => { obj[key] = opts.type === 'number' ? i.value : i.value; if (opts.live) opts.live(); }); return h('label', { class: 'fld' }, h('span', {}, label), i); };
+  const hofList = () => (S.carType ? RD3.carTypeList(S.carType.big) : []);
+  const iniFileName = () => (car.info.FullName || car.info.StringID || 'carro').replace(/[^A-Za-z0-9]+/g, '') + '.ini';
+  const carUID = () => `${car.pack}/${car.info.StringID}`;
+  function render() {
+    body.innerHTML = '';
+    const tabs = h('div', { class: 'tabs', style: 'margin-bottom:8px' }, [['car', '1 · Ficha do carro'], ['type', '2 · CarType.big'], ['champ', '3 · champ.big']].map(([k, t]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; render(); } }, t)));
+    body.append(tabs);
+    if (tab === 'car') {
+      const i = car.info, hofs = hofList(), free = RD3.nextFreeHOF(hofs, +i.HOFIndex);
+      const warn = [];
+      if (!/^[A-Za-z0-9]{3}$/.test(i.StringID || '')) warn.push('StringID: os originais têm 3 caracteres (ex.: MGZ, CAN).');
+      if (hofs.length && hofs.some((x) => String(x.info.StringID).toLowerCase() === String(i.StringID).toLowerCase() && x.file !== iniFileName())) warn.push(`StringID "${i.StringID}" já existe no CarType.big.`);
+      if (hofs.length && i.HOFIndex && hofs.some((x) => +x.info.HOFIndex === +i.HOFIndex && String(x.info.StringID).toLowerCase() !== String(i.StringID).toLowerCase())) warn.push(`HOFIndex ${i.HOFIndex} já é usado por outro carro. Livre: ${free}.`);
+      body.append(h('p', { class: 'hint' }, 'Os campos do CarType são exatamente os do jogo (StringID, FullName, ShortName, Manufacturer, Weight, BHP, 0To60, HOFIndex). O .ini gerado usa o mesmo formato dos originais.'),
+        h('div', { class: 'grid2' },
+          fld('StringID (3 letras) = nome do .p3d', i, 'StringID', { live: render }), fld('Nome completo', i, 'FullName'),
+          fld('Nome curto', i, 'ShortName'), fld('Fabricante (3 letras)', i, 'Manufacturer'),
+          fld('Peso (kg)', i, 'Weight', { type: 'number' }), fld('Potência (BHP)', i, 'BHP', { type: 'number' }),
+          fld('0–100 km/h (s)', i, '0To60', { type: 'number' }), fld('HOFIndex (único)', i, 'HOFIndex', { type: 'number', ph: 'livre: ' + free })),
+        h('div', { class: 'btnrow' }, h('button', { class: 'btn', onclick: () => { i.HOFIndex = free; render(); } }, `Usar HOFIndex livre (${free})`)),
+        h('div', { class: 'grid2' }, fld('ID do pacote (ex.: sfcr_00)', car, 'pack', { live: render }), fld('Equipe (4 letras)', car, 'team'), fld('Número do piloto', car, 'number'), fld('Nome do piloto', car, 'driver')),
+        h('div', { class: 'hint' }, 'CarUID para campeonatos: ', h('b', {}, carUID()), ' · arquivo no CarType.big: ', h('b', {}, iniFileName())),
+        warn.map((w) => h('div', { class: 'badge warn', style: 'display:block;margin:2px 0' }, w)),
+        h('div', { class: 'btnrow', style: 'margin-top:8px' },
+          h('button', { class: 'btn pri', onclick: () => download(iniFileName(), RD3.buildCarType(Object.assign({}, i, { HOFIndex: i.HOFIndex || free })), 'text/plain') }, 'Baixar .ini do carro'),
+          h('button', { class: 'btn', onclick: () => download('Ficha_' + (i.StringID || 'carro') + '.txt', RD3.carSheet(Object.assign({}, i, { HOFIndex: i.HOFIndex || free }), { iniFile: iniFileName(), p3d: (i.StringID || '') + '.p3d', pack: car.pack, team: car.team, notes: car.notes }), 'text/plain') }, 'Baixar ficha (.txt)'),
+          h('button', { class: 'btn', disabled: !S.carType, title: S.carType ? '' : 'Carregue o CarType.big primeiro', onclick: () => { tab = 'type'; addToCarType(); } }, 'Adicionar ao CarType.big')));
+    } else if (tab === 'type') {
+      if (!S.carType) { body.append(h('p', { class: 'hint' }, 'Nenhum CarType.big carregado. Use "Abrir arquivos…" ou arraste o CarType.big para cá.')); return; }
+      const list = hofList(), probs = RD3.carTypeProblems(list);
+      body.append(h('p', { class: 'hint' }, `${S.carType.name}: ${list.length} tipos. `, probs.length ? `${probs.length} problema(s) abaixo.` : 'Sem problemas (HOFIndex e StringID únicos).'),
+        probs.slice(0, 6).map((p) => h('div', { class: 'badge warn', style: 'display:block;margin:2px 0' }, p)),
+        h('div', { class: 'tblwrap' }, h('table', { class: 'tbl' }, h('tr', {}, ['Arquivo', 'StringID', 'Nome', 'Peso', 'BHP', 'HOF'].map((t) => h('th', {}, t))),
+          list.slice().sort((a, b) => a.file.toLowerCase() < b.file.toLowerCase() ? -1 : 1).map((x) => h('tr', { onclick: () => { Object.assign(car.info, x.info); tab = 'car'; render(); }, style: 'cursor:pointer', title: 'Clique para editar na ficha' }, h('td', {}, x.file), h('td', {}, x.info.StringID), h('td', {}, x.info.FullName), h('td', {}, x.info.Weight), h('td', {}, x.info.BHP), h('td', {}, x.info.HOFIndex))))),
+        h('div', { class: 'btnrow', style: 'margin-top:8px' }, h('button', { class: 'btn pri', onclick: addToCarType }, `Adicionar/atualizar "${car.info.StringID || '?'}" (ficha 1)`), h('button', { class: 'btn', onclick: () => download(S.carType.name, RD3.writeBig(S.carType.big)) }, 'Baixar CarType.big')));
+    } else {
+      if (!S.champ) { body.append(h('p', { class: 'hint' }, 'Nenhum champ.big carregado. Use "Abrir arquivos…" ou arraste o champ.big.')); return; }
+      const entries = S.champ.big.entries.map((e) => ({ file: e.name, info: RD3.champInfo(dec(e.data)) }));
+      const uid = carUID(), using = entries.filter((e) => e.info.drivers.some((d) => d.carUID.toLowerCase() === uid.toLowerCase() || d.carUID.toLowerCase().endsWith('/' + (car.info.StringID || '#').toLowerCase())));
+      const sel = h('select', { style: 'width:100%' }, entries.map((e) => h('option', { value: e.file, selected: e.file === S.champSel }, `${e.file} — ${e.info.name} (${e.info.drivers.length} pilotos, ${e.info.tracks.length} corridas)`)));
+      if (!S.champSel) S.champSel = entries[0].file; sel.value = S.champSel; sel.addEventListener('change', () => { S.champSel = sel.value; render(); });
+      const cur = entries.find((e) => e.file === S.champSel) || entries[0], ci = cur.info;
+      const offer = h('input', { type: 'checkbox' });
+      body.append(h('p', { class: 'hint' }, `${S.champ.name}: ${entries.length} campeonatos. CarUID deste carro: ${uid}` + (using.length ? ` — já aparece em: ${using.map((u) => u.file).join(', ')}` : '')), sel,
+        h('div', { class: 'hint' }, `${ci.name} · ${ci.discipline} · pistas: ${ci.tracks.join(', ')} · carro oferecido: ${ci.offerCar} (${ci.offerTeam})`),
+        h('div', { class: 'tblwrap', style: 'max-height:170px' }, h('table', { class: 'tbl' }, h('tr', {}, ['#', 'Piloto', 'CarUID', 'Equipe', 'Nº', ''].map((t) => h('th', {}, t))),
+          ci.drivers.map((d) => h('tr', {}, h('td', {}, d.n), h('td', {}, d.name), h('td', {}, d.carUID), h('td', {}, d.team), h('td', {}, d.number),
+            h('td', {}, h('button', { class: 'btn sm', onclick: () => editChamp(cur.file, (t) => RD3.champRemoveDriver(t, d.n)) }, 'remover')))))),
+        h('div', { class: 'btnrow', style: 'margin-top:8px' },
+          h('button', { class: 'btn pri', onclick: () => editChamp(cur.file, (t) => { let r = RD3.champAddDriver(t, { name: car.driver || 'Player', carUID: uid, team: car.team || ci.drivers.at(-1).team, number: car.number || '1' }); if (offer.checked) r = RD3.champSetOffer(r, uid, car.team); return r; }) }, `Adicionar ${uid} como piloto em ${cur.file}`),
+          h('label', { class: 'chk' }, offer, ' também definir como carro oferecido (CareerOfferCarID)'),
+          h('button', { class: 'btn', onclick: () => download(S.champ.name, RD3.writeBig(S.champ.big)) }, 'Baixar champ.big')),
+        h('div', { class: 'hint' }, 'Só edita campeonatos existentes (a lista de campeonatos do jogo pode estar em outro arquivo, por isso não crio arquivos novos). Teste no jogo antes de distribuir.'));
+    }
+  }
+  function addToCarType() {
+    if (!S.carType) return;
+    const i = Object.assign({}, car.info); const list = hofList();
+    if (!i.StringID || !i.FullName) { log('Preencha StringID e Nome completo na ficha.', 'warn'); tab = 'car'; render(); return; }
+    const file = iniFileName(), old = list.find((x) => x.file.toLowerCase() === file.toLowerCase());
+    if (!i.HOFIndex || (!old && list.some((x) => +x.info.HOFIndex === +i.HOFIndex))) i.HOFIndex = RD3.nextFreeHOF(list, +i.HOFIndex); car.info.HOFIndex = i.HOFIndex;
+    S.carType.big = RD3.carTypeUpsert(S.carType.big, file, RD3.buildCarType(i));
+    log(`CarType: ${old ? 'atualizado' : 'adicionado'} ${file} (StringID ${i.StringID}, HOFIndex ${i.HOFIndex}). Baixe o CarType.big.`, 'ok'); render();
+  }
+  function editChamp(file, fn) {
+    const e = S.champ.big.entries.find((x) => x.name === file); const t = dec(e.data);
+    try { const r = fn(t); S.champ.big = RD3.champUpsert(S.champ.big, file, r); log(`champ.big: ${file} atualizado. Baixe o champ.big.`, 'ok'); }
+    catch (er) { log('Erro: ' + er.message, 'err'); } render();
+  }
+  render();
+  openModal('Carro / Campeonato', body, [{ label: 'Fechar' }]);
+}
+
 /* ===================== REFRESH / BOOT ===================== */
 function refreshLodSel() {
   const sel = $('#lodSel'); sel.innerHTML = '';
@@ -3432,6 +3633,7 @@ function boot() {
   $('#btnOpen').onclick = async () => { const fs = await pickFiles('.p3d,.big,.map,.obj,.3ds,.fbx,.mtl,image/*,.tga,.dds'); if (fs.length) loadFiles(fs); };
   $('#btnImport').onclick = async () => { const fs = await pickFiles('.obj,.3ds,.fbx,.p3d,.mtl,.map,image/*,.tga,.dds'); if (fs.length) loadFiles(fs, 'import'); };
   $('#btnNew').onclick = () => { S.model = RD3.newModel(); S.sel = S.model.lods[0].roots[0]; S.lod = 0; S.undo.length = S.redo.length = 0; S.p3dName = 'model.p3d'; S.pak = null; S.carBig = null; S.libs = []; S.texCache.clear(); S.hidden.clear(); S.modelLoaded = true; log('Modelo novo (vazio). Use Importar modelo… para adicionar geometria.'); geomChanged(); };
+  $('#btnGame').onclick = () => showGameDialog();
   $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
   $('#btnExport').onclick = () => {
     const issues = RD3.validate(S.model);
